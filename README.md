@@ -90,6 +90,10 @@ the lock branch (`locks/servers/<name>.json`) in the state repo.
 
 ## Known limitations
 
+`template.json` is not validated. A missing key or a wrong value (e.g. a typo in `bios`) shows
+up only as a tofu or provider error during plan or apply, or not at all. Typed checks would need
+the settings moved into a tofu module, because tofu cannot pick a module source from a variable.
+
 Every `infra` run on `main` runs `nixos-rebuild switch` on every NixOS server, even when nothing
 changed. The VMs only receive missing files, so they are barely touched. But each run starts on
 a fresh runner, which downloads the whole system (about 1–2 GB) from `cache.nixos.org` again.
