@@ -31,7 +31,7 @@
           inherit (nixos [ ./templates/${name}/base.nix ]) config pkgs;
         in
         pkgs.runCommand "${name}.qcow2" { } ''
-          ${pkgs.qemu-utils}/bin/qemu-img convert -c -O qcow2 ${config.system.build.cloudImage}/*.raw $out
+          ${pkgs.qemu-utils}/bin/qemu-img convert -c -O qcow2 ${config.system.build.cloudImage}/${config.image.baseName}.img $out
         ''
       );
     };
