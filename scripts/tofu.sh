@@ -9,6 +9,12 @@ set -euo pipefail
 dir=$1
 shift
 
+# Every directory is its own root, so without a shared cache each one downloads the provider again.
+# Lock files aren't committed, so the warning behind the second variable doesn't apply here.
+export TF_PLUGIN_CACHE_DIR=${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}
+export TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
 # JSON string escaping is valid HCL, but HCL also treats ${ and %{ as templates.
 passphrase=$(jq -rn --arg p "$TOFU_STATE_PASSPHRASE" '$p | @json | gsub("(?<c>[$%])\\{"; "\(.c)\(.c){")')
 export TF_ENCRYPTION="

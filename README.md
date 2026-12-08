@@ -30,6 +30,9 @@ which also locks it while a run uses it. `scripts/tofu.sh` sets this up.
    template as `main.tf`. Windows: delete `configuration.nix` and `compose/`.
 4. Open a PR. CI shows the plan. On merge, CI creates the VM and deploys NixOS to it.
 
+Apply stops if a plan would replace a VM (this wipes its disk), for example after a change of
+`template`. To do it anyway, run the `infra` workflow on `main` with `allow_replace`.
+
 Each project runs as the systemd service `compose-<project>`. When its files change, the deploy
 reloads it, and Compose recreates only the containers that changed.
 
@@ -42,19 +45,27 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
 2. Edit `modules/ri-site/main.tf` to match your Proxmox host and network.
 3. In Proxmox, allow the "Import" content type on the `local` storage (Datacenter → Storage).
    Template images are uploaded there through the API.
-4. Create a Proxmox API token for OpenTofu. Besides managing VMs, it needs
-   `Datastore.AllocateTemplate` on the `local` storage to upload template images.
+4. Create two Proxmox API tokens. One for apply: besides managing VMs, it needs
+   `Datastore.AllocateTemplate` on the `local` storage to upload template images. One for PR
+   plans, read-only (`PVEAuditor` role).
 5. In NetBird, make a reusable, ephemeral setup key for CI. Make the Proxmox network
    reachable through a network route.
-6. Create a private state repo (e.g. `infra-state`) with a `main` branch and one commit.
-   Generate an SSH key and add it to that repo as a deploy key with write access.
-7. Add these to GitHub (org level, so app repos can use `deploy-app.yml` with `secrets: inherit`):
-   - secrets: `TOFU_STATE_PASSPHRASE` (16+ chars), `PROXMOX_VE_API_TOKEN`, `NETBIRD_SETUP_KEY`,
-     `DEPLOY_SSH_KEY`, `STATE_REPO_SSH_KEY` (the state repo's deploy key)
-   - variables: `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_INSECURE` (`true` for a self-signed cert),
-     `STATE_REPO` (e.g. `git@github.com:<org>/infra-state.git`),
-     `NETBIRD_MANAGEMENT_URL` (only if you self-host NetBird)
-8. Let other repos use this repo's workflows: Settings → Actions → General → Access.
+6. Create a private state repo (e.g. `infra-state`) with a `main` branch and one commit (for
+   example, tick "Add a README" when you create it). An empty repo fails with
+   `remote repository is empty`. Add two SSH deploy keys to it: one with write access, one read-only.
+7. Add these to GitHub. PR plans run the PR's code, so everything they can read is read-only;
+   the write credentials are in an environment that only `main` can use.
+   - Org level (app repos use `deploy-app.yml` with `secrets: inherit`): secrets `NETBIRD_SETUP_KEY`,
+     `DEPLOY_SSH_KEY`; variable `NETBIRD_MANAGEMENT_URL` (only if you self-host NetBird).
+   - Repo level: secrets `TOFU_STATE_PASSPHRASE` (16+ chars), `PROXMOX_VE_API_TOKEN` (read-only token),
+     `STATE_REPO_SSH_KEY` (read-only deploy key); variables `PROXMOX_VE_ENDPOINT`,
+     `PROXMOX_VE_INSECURE` (`true` for a self-signed cert), `STATE_REPO`
+     (e.g. `git@github.com:<org>/infra-state.git`).
+   - Environment `infra` (Settings → Environments), limited to the `main` branch: secrets
+     `PROXMOX_VE_API_TOKEN` (apply token) and `STATE_REPO_SSH_KEY` (write deploy key). These
+     override the repo-level secrets of the same name. Add required reviewers if applies
+     should wait for approval.
+8. Let other repos use this repo's workflows and actions: Settings → Actions → General → Access.
 9. Run the `nixos-template` workflow (Actions tab). It builds the image, uploads it and creates
    the template. Run it again to update the template; existing servers are not affected.
 10. Windows: make the template by hand, see `templates/windows/README.md`.
@@ -64,8 +75,9 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
 ## Remove a server
 
 Delete `servers/<name>/` and its line in `servers/ips.json`, then merge.
-CI destroys the VM, using the server as it was in the previous commit. Its (now empty) state
-stays in the state repo.
+CI destroys the VM, using the server as it was at the `last-applied` tag, which CI moves after
+each successful apply. If an apply fails, the next one destroys it. Its (now empty) state stays
+in the state repo.
 
 ## Run tofu locally
 

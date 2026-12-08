@@ -16,22 +16,24 @@ in
     description = "Compose projects to run, by project name.";
   };
 
+  config.environment.etc = lib.mapAttrs' (
+    name: path: lib.nameValuePair "compose/${name}" { source = path; }
+  ) config.ri.compose;
+
   config.systemd.services = lib.mapAttrs' (
     name: path:
-    let
-      # Interpolating copies the project into the Nix store, so the VM gets it too.
-      dir = "${path}";
-    in
     lib.nameValuePair "compose-${name}" {
       wantedBy = [ "multi-user.target" ];
       after = [ "docker.service" ];
       requires = [ "docker.service" ];
       # A changed project is reloaded, not restarted: `up` only recreates the containers that changed.
-      reloadTriggers = [ dir ];
+      # NixOS restarts a unit when anything but its reload triggers changes, so the unit must not
+      # name the store path directly.
+      reloadTriggers = [ "${path}" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        WorkingDirectory = dir;
+        WorkingDirectory = "/etc/compose/${name}";
         ExecStart = "${docker} compose -p ${name} up -d --remove-orphans";
         # App deploys reload the service to fetch images pushed under the same tag.
         ExecReload = "${docker} compose -p ${name} up -d --remove-orphans --pull always";

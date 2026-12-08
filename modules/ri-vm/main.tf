@@ -80,8 +80,8 @@ resource "proxmox_virtual_environment_vm" "this" {
     type  = "x86-64-v2-AES"
   }
 
-  # Ballooning lets the guest report its real memory use to Proxmox, and lets Proxmox reclaim
-  # unused memory when the host runs short. Setting floating = dedicated turns it on without a lower limit.
+  # The balloon device lets the guest report its real memory use to Proxmox. floating is the
+  # lower limit; at full size, Proxmox never takes memory back from the guest.
   memory {
     dedicated = var.memory
     floating  = var.memory

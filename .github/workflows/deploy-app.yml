@@ -26,18 +26,18 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Join NetBird
-        run: |
-          curl -fsSL https://pkgs.netbird.io/install.sh | sh
-          sudo netbird up --setup-key "${{ secrets.NETBIRD_SETUP_KEY }}" --hostname "gh-$GITHUB_RUN_ID" \
-            ${{ vars.NETBIRD_MANAGEMENT_URL && format('--management-url {0}', vars.NETBIRD_MANAGEMENT_URL) }}
-          netbird status
+      # A full reference: in a workflow called from another repo, ./ points to the caller's repo.
+      - uses: adamwych/infra/.github/actions/netbird@main
+        with:
+          setup-key: ${{ secrets.NETBIRD_SETUP_KEY }}
+          management-url: ${{ vars.NETBIRD_MANAGEMENT_URL }}
 
       # Reloading pulls images pushed under the same tag and recreates only the changed containers.
       - name: Reload project
         env:
           HOST: ${{ inputs.host }}
           PROJECT: ${{ inputs.project }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
-          install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "${{ secrets.DEPLOY_SSH_KEY }}"
+          install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "$DEPLOY_SSH_KEY"
           ssh -o StrictHostKeyChecking=accept-new "root@$HOST" systemctl reload "compose-$PROJECT.service"

@@ -3,72 +3,113 @@ name: infra
 on:
   pull_request:
   workflow_dispatch:
-
-# The state is locked, but queueing runs beats failing them on the lock.
-concurrency:
-  group: infra
-  cancel-in-progress: false
+    inputs:
+      allow_replace:
+        description: Let apply replace VMs (this wipes their disks).
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-env:
-  TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
-  PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
-  PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
-  PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
-  STATE_REPO: ${{ vars.STATE_REPO }}
-
 jobs:
-  infra:
+  # Repo-level secrets are read-only credentials: PR code runs here and could read them.
+  plan:
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
+    # Plans don't lock the state, so they don't wait for applies. A newer push makes an older plan useless.
+    concurrency:
+      group: infra-plan-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+      PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
+      PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
+      PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
+      STATE_REPO: ${{ vars.STATE_REPO }}
     steps:
       - uses: actions/checkout@v5
         with:
           # tofu-all.sh compares against the base commit to find deleted servers.
           fetch-depth: 0
 
-      - name: Join NetBird
-        run: |
-          curl -fsSL https://pkgs.netbird.io/install.sh | sh
-          sudo netbird up --setup-key "${{ secrets.NETBIRD_SETUP_KEY }}" --hostname "gh-$GITHUB_RUN_ID" \
-            ${{ vars.NETBIRD_MANAGEMENT_URL && format('--management-url {0}', vars.NETBIRD_MANAGEMENT_URL) }}
-          netbird status
+      - uses: cachix/install-nix-action@v32
 
-      - uses: opentofu/setup-opentofu@v2
+      # Catches a broken configuration.nix before the merge, not after the VMs are applied. No build needed.
+      - name: Evaluate NixOS
+        run: |
+          for nix in servers/*/configuration.nix; do
+            name=$(basename "$(dirname "$nix")")
+            nix eval --raw ".#nixosConfigurations.$name.config.system.build.toplevel.drvPath"
+            echo
+          done
+
+      - uses: ./.github/actions/netbird
         with:
-          tofu_wrapper: false
+          setup-key: ${{ secrets.NETBIRD_SETUP_KEY }}
+          management-url: ${{ vars.NETBIRD_MANAGEMENT_URL }}
 
-      - name: Set up state backend
-        env:
-          STATE_REPO_SSH_KEY: ${{ secrets.STATE_REPO_SSH_KEY }}
-        run: |
-          curl -fsSL -o terraform-backend-git \
-            https://github.com/plumber-cd/terraform-backend-git/releases/download/v0.1.12/terraform-backend-git-linux-amd64
-          echo "2ee998622d2bc85ed669a1ae67a93e0cd8b9eb8867fc839d6bd6f0f622eb0d80  terraform-backend-git" | sha256sum -c
-          sudo install terraform-backend-git /usr/local/bin/ && rm terraform-backend-git
-          install -m 600 -D /dev/stdin ~/.ssh/state_repo <<< "$STATE_REPO_SSH_KEY"
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
-          echo "SSH_PRIVATE_KEY=$HOME/.ssh/state_repo" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/tofu-setup
+        with:
+          state-repo-ssh-key: ${{ secrets.STATE_REPO_SSH_KEY }}
 
       - name: Plan
-        if: github.ref != 'refs/heads/main'
         run: scripts/tofu-all.sh plan ${{ github.event.pull_request.base.sha || github.sha }}
 
+  # The "infra" environment holds the write credentials and is limited to main.
+  apply:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: infra
+    # The state is locked, but queueing beats failing on the lock. GitHub keeps only the newest
+    # waiting run; that is safe, because each run applies everything since the last-applied tag.
+    concurrency:
+      group: infra
+      cancel-in-progress: false
+    permissions:
+      # Moves the last-applied tag.
+      contents: write
+    env:
+      TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+      PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
+      PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
+      PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
+      STATE_REPO: ${{ vars.STATE_REPO }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Full history and tags: tofu-all.sh compares against the last-applied tag.
+          fetch-depth: 0
+
+      - uses: ./.github/actions/netbird
+        with:
+          setup-key: ${{ secrets.NETBIRD_SETUP_KEY }}
+          management-url: ${{ vars.NETBIRD_MANAGEMENT_URL }}
+
+      - uses: ./.github/actions/tofu-setup
+        with:
+          state-repo-ssh-key: ${{ secrets.STATE_REPO_SSH_KEY }}
+
+      # Servers deleted since the last successful apply are destroyed. A failed apply leaves the tag
+      # where it was, so the next run picks up its deletions again. The first run has no tag yet.
       - name: Apply
-        if: github.ref == 'refs/heads/main'
-        run: scripts/tofu-all.sh apply ${{ github.event.before || github.sha }}
+        env:
+          ALLOW_REPLACE: ${{ inputs.allow_replace }}
+        run: |
+          base=$(git rev-parse -q --verify refs/tags/last-applied || git rev-parse HEAD)
+          scripts/tofu-all.sh apply "$base"
+          git tag -f last-applied HEAD
+          git push -f origin refs/tags/last-applied
 
       - uses: cachix/install-nix-action@v32
-        if: github.ref == 'refs/heads/main'
 
       # Only servers on a NixOS template (name contains "nixos") have a configuration.nix.
       - name: Deploy NixOS
-        if: github.ref == 'refs/heads/main'
         env:
           NIX_SSHOPTS: -o StrictHostKeyChecking=accept-new
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
-          install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "${{ secrets.DEPLOY_SSH_KEY }}"
+          install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "$DEPLOY_SSH_KEY"
           for nix in servers/*/configuration.nix; do
             name=$(basename "$(dirname "$nix")")
             ip=$(jq -r --arg n "$name" '.[$n]' servers/ips.json)

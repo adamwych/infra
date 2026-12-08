@@ -16,17 +16,18 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  TEMPLATE: ${{ inputs.template }}
-  TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
-  PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
-  PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
-  PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
-  STATE_REPO: ${{ vars.STATE_REPO }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Write credentials live in the "infra" environment, see infra.yml.
+    environment: infra
+    env:
+      TEMPLATE: ${{ inputs.template }}
+      TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+      PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
+      PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
+      PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
+      STATE_REPO: ${{ vars.STATE_REPO }}
     steps:
       - uses: actions/checkout@v5
 
@@ -47,28 +48,14 @@ jobs:
           ls -lh "$image"
           echo "TF_VAR_image=$image" >> "$GITHUB_ENV"
 
-      - name: Join NetBird
-        run: |
-          curl -fsSL https://pkgs.netbird.io/install.sh | sh
-          sudo netbird up --setup-key "${{ secrets.NETBIRD_SETUP_KEY }}" --hostname "gh-$GITHUB_RUN_ID" \
-            ${{ vars.NETBIRD_MANAGEMENT_URL && format('--management-url {0}', vars.NETBIRD_MANAGEMENT_URL) }}
-          netbird status
-
-      - uses: opentofu/setup-opentofu@v2
+      - uses: ./.github/actions/netbird
         with:
-          tofu_wrapper: false
+          setup-key: ${{ secrets.NETBIRD_SETUP_KEY }}
+          management-url: ${{ vars.NETBIRD_MANAGEMENT_URL }}
 
-      - name: Set up state backend
-        env:
-          STATE_REPO_SSH_KEY: ${{ secrets.STATE_REPO_SSH_KEY }}
-        run: |
-          curl -fsSL -o terraform-backend-git \
-            https://github.com/plumber-cd/terraform-backend-git/releases/download/v0.1.12/terraform-backend-git-linux-amd64
-          echo "2ee998622d2bc85ed669a1ae67a93e0cd8b9eb8867fc839d6bd6f0f622eb0d80  terraform-backend-git" | sha256sum -c
-          sudo install terraform-backend-git /usr/local/bin/ && rm terraform-backend-git
-          install -m 600 -D /dev/stdin ~/.ssh/state_repo <<< "$STATE_REPO_SSH_KEY"
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
-          echo "SSH_PRIVATE_KEY=$HOME/.ssh/state_repo" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/tofu-setup
+        with:
+          state-repo-ssh-key: ${{ secrets.STATE_REPO_SSH_KEY }}
 
       - name: Upload and create template
         run: scripts/tofu.sh "templates/$TEMPLATE" apply -auto-approve -input=false
