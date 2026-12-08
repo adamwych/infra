@@ -11,7 +11,8 @@ servers/<name>/configuration.nix  NixOS only: what runs on the VM (containers, f
 servers/<name>/terraform.tfstate  encrypted state, committed by CI
 templates/<name>/template.json    template VM ID and the hardware it needs
 templates/<nixos*>/base.nix       NixOS template config, imported by its servers
-modules/ri-vm/site.tf             Proxmox host settings (node, network)
+templates/<nixos*>/main.tf        uploads the image and creates the template (nixos-template workflow)
+modules/ri-site/main.tf           Proxmox host settings (node, storage, network)
 ```
 
 The directory name is the VM name. Each server has its own state.
@@ -31,19 +32,24 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
 ## One-time setup
 
 1. Generate a CI SSH key. Put the public key into `templates/nixos/deploy-key.pub`.
-2. Edit `modules/ri-vm/site.tf` to match your Proxmox host and network.
-3. Build and upload the NixOS template (needs Nix on x86_64 Linux with KVM):
-   `scripts/build-nixos-template.sh nixos root@<proxmox-host>`
-4. Windows: make the template by hand, see `templates/windows/README.md`.
-5. Create a Proxmox API token for OpenTofu.
-6. In NetBird, make a reusable, ephemeral setup key for CI. Make the Proxmox network
+2. Edit `modules/ri-site/main.tf` to match your Proxmox host and network.
+3. In Proxmox, allow the "Import" content type on the `local` storage (Datacenter → Storage).
+   Template images are uploaded there through the API.
+4. Create a Proxmox API token for OpenTofu. Besides managing VMs, it needs
+   `Datastore.AllocateTemplate` on the `local` storage to upload template images.
+5. In NetBird, make a reusable, ephemeral setup key for CI. Make the Proxmox network
    reachable through a network route.
-7. Add these to GitHub (org level, so app repos can use `deploy-app.yml` with `secrets: inherit`):
+6. Add these to GitHub (org level, so app repos can use `deploy-app.yml` with `secrets: inherit`):
    - secrets: `TOFU_STATE_PASSPHRASE` (16+ chars), `PROXMOX_VE_API_TOKEN`, `NETBIRD_SETUP_KEY`, `DEPLOY_SSH_KEY`
    - variables: `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_INSECURE` (`true` for a self-signed cert),
      `NETBIRD_MANAGEMENT_URL` (only if you self-host NetBird)
-8. Let other repos use this repo's workflows: Settings → Actions → General → Access.
-9. Let `github-actions` push to `main` (CI commits the encrypted state file).
+7. Let other repos use this repo's workflows: Settings → Actions → General → Access.
+8. Let `github-actions` push to `main` (CI commits the encrypted state files).
+9. Run the `nixos-template` workflow (Actions tab). It builds the image, uploads it and creates
+   the template. Run it again to update the template; existing servers are not affected.
+10. Windows: make the template by hand, see `templates/windows/README.md`.
+
+`PROXMOX_VE_API_TOKEN` must have the following format: <USER>@<REALM>!<TOKENID>=<TOKEN>
 
 ## Remove a server
 

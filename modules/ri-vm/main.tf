@@ -41,9 +41,13 @@ locals {
   ip  = lookup(local.ips, local.name, null)
 }
 
+module "site" {
+  source = "../ri-site"
+}
+
 resource "proxmox_virtual_environment_vm" "this" {
   name      = local.name
-  node_name = local.node
+  node_name = module.site.node
   tags      = ["tofu", var.template]
   on_boot   = true
   bios      = local.tpl.bios
@@ -61,7 +65,7 @@ resource "proxmox_virtual_environment_vm" "this" {
   dynamic "efi_disk" {
     for_each = local.tpl.bios == "ovmf" ? [1] : []
     content {
-      datastore_id      = local.datastore
+      datastore_id      = module.site.datastore
       type              = "4m"
       pre_enrolled_keys = true
     }
@@ -84,24 +88,24 @@ resource "proxmox_virtual_environment_vm" "this" {
   # ExtendVolumesPlugin does the same, if it is turned on in the template.
   disk {
     interface    = local.tpl.disk
-    datastore_id = local.datastore
+    datastore_id = module.site.datastore
     size         = var.disk
   }
 
   network_device {
-    bridge = local.bridge
+    bridge = module.site.bridge
   }
 
   initialization {
-    datastore_id = local.datastore
+    datastore_id = module.site.datastore
     ip_config {
       ipv4 {
-        address = local.ip == null ? null : "${local.ip}/${local.prefix}"
-        gateway = local.gateway
+        address = local.ip == null ? null : "${local.ip}/${module.site.prefix}"
+        gateway = module.site.gateway
       }
     }
     dns {
-      servers = local.dns
+      servers = module.site.dns
     }
   }
 

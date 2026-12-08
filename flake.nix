@@ -22,13 +22,17 @@
     {
       nixosConfigurations = lib.genAttrs servers (name: nixos [ ./servers/${name}/configuration.nix ]);
 
-      # One Proxmox image per NixOS template: nix build .#<template>
+      # One disk image per NixOS template: nix build .#<template>
+      # The Proxmox API only accepts plain disk images (not VMA backups), so the raw image is
+      # compressed to qcow2 for the upload.
       packages.x86_64-linux = lib.genAttrs templates (
         name:
-        (nixos [
-          ./templates/${name}/base.nix
-          { proxmox.qemuConf.name = name; }
-        ]).config.system.build.VMA
+        let
+          inherit (nixos [ ./templates/${name}/base.nix ]) config pkgs;
+        in
+        pkgs.runCommand "${name}.qcow2" { } ''
+          ${pkgs.qemu-utils}/bin/qemu-img convert -c -O qcow2 ${config.system.build.cloudImage}/*.raw $out
+        ''
       );
     };
 }
