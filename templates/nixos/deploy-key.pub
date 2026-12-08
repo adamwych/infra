@@ -1,1 +1,1 @@
-# Replace this line with the public half of the CI deploy key (secret DEPLOY_SSH_KEY).
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKqfsHCYedyGaYisV57vb8NC67mD95iOnm/rE2dpblgW
