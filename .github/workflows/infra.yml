@@ -108,12 +108,41 @@ jobs:
         env:
           NIX_SSHOPTS: -o StrictHostKeyChecking=accept-new
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Secret names are built from the server and project names, so the step needs all of them.
+          SECRETS: ${{ toJSON(secrets) }}
         run: |
           install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "$DEPLOY_SSH_KEY"
           for nix in servers/*/configuration.nix; do
             name=$(basename "$(dirname "$nix")")
             ip=$(sed -nE 's/^\s*ip\s*=\s*"([^"]+)".*/\1/p' "servers/$name/main.tf")
             echo "::group::$name ($ip)"
+            # Secrets go outside the Nix store, which every user on the VM can read. They are written
+            # before the switch, so a new project finds its file on first start. A changed file
+            # reloads its project, because the switch only reloads projects whose files changed.
+            # One GitHub secret per key, because GitHub secrets cannot be read back to edit one value.
+            for sample in "servers/$name"/compose/*/.env.sample; do
+              [[ -e $sample ]] || continue
+              project=$(basename "$(dirname "$sample")")
+              prefix="${name}_${project}_"
+              prefix=${prefix^^}
+              prefix=${prefix//-/_}
+              keys=$(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$sample")
+              env=$(jq -r --arg p "$prefix" --arg keys "$keys" '
+                . as $s | $keys | split("\n")[] | select(length > 0)
+                | ($p + ascii_upcase) as $k
+                | "\(.)=\($s[$k] // error("missing GitHub secret \($k)"))"
+              ' <<< "$SECRETS")
+              f=/var/lib/secrets/$project.env
+              unit=compose-$project.service
+              ssh $NIX_SSHOPTS "root@$ip" "
+                set -e
+                install -d -m 700 /var/lib/secrets
+                (umask 077; cat > $f.new)
+                if cmp -s $f.new $f; then rm $f.new; exit; fi
+                mv $f.new $f
+                if systemctl cat $unit >/dev/null 2>&1; then systemctl reload-or-restart $unit; fi
+              " <<< "$env"
+            done
             nix run nixpkgs#nixos-rebuild -- switch --flake ".#$name" --target-host "root@$ip"
             echo "::endgroup::"
           done

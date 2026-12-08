@@ -34,6 +34,10 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         WorkingDirectory = "/etc/compose/${name}";
+        # Secrets written by CI, kept out of the Nix store. Compose fills ${VAR} in compose.yml from
+        # this environment. systemd reads the file again for each command, so a reload picks up changes.
+        # "-": projects without secrets have no file.
+        EnvironmentFile = "-/var/lib/secrets/${name}.env";
         ExecStart = "${docker} compose -p ${name} up -d --remove-orphans";
         # App deploys reload the service to fetch images pushed under the same tag.
         ExecReload = "${docker} compose -p ${name} up -d --remove-orphans --pull always";

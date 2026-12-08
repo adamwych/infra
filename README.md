@@ -7,7 +7,7 @@ GitHub Actions does all changes. It reaches Proxmox and the VMs through NetBird.
 ```
 servers/<name>/main.tf             VM: template, IP, cores, memory, disk
 servers/<name>/configuration.nix   NixOS only: system config, lists the Compose projects
-servers/<name>/compose/<project>/  NixOS only: one Compose project (compose.yml, .env, ...)
+servers/<name>/compose/<project>/  NixOS only: one Compose project (compose.yml and config files, no secrets)
 templates/<name>/template.json     template VM ID and the hardware it needs
 templates/<nixos*>/base.nix        NixOS template config, imported by its servers
 templates/<nixos*>/main.tf         uploads the image and creates the template (nixos-template workflow)
@@ -37,6 +37,16 @@ reloads it, and Compose recreates only the containers that changed.
 
 To deploy a new image from the app repo, push it to the registry, then call `deploy-app.yml`
 (see the comment at the top of that file). It reloads the project, which pulls the images again.
+
+## Secrets
+
+Files in `compose/` end up in the Nix store, which every user on the VM can read. List a
+project's secret keys in `compose/<project>/.env.sample`, with empty values. Put each value in the
+GitHub secret `<SERVER>_<PROJECT>_<KEY>` (upper case, `-` becomes `_`) in the `infra` environment.
+On each `infra` run on `main`, CI writes them to `/var/lib/secrets/<project>.env` on the VM (root
+only) and reloads the project if the file changed. A missing secret stops the deploy. The
+project's systemd service loads the file, so `compose.yml` can use its values as `${VAR:?}` (`:?`
+stops Compose if the value is missing). Deleting `.env.sample` leaves the file on the VM.
 
 ## One-time setup
 
