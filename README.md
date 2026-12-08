@@ -61,3 +61,16 @@ CI destroys the VM, using the server as it was in the previous commit.
 `scripts/tofu.sh servers/<name> plan` (any tofu command works). Export the same env vars
 as CI (`TOFU_STATE_PASSPHRASE`, `PROXMOX_VE_*`) and join NetBird.
 Do not apply locally while CI runs: the state in git has no lock.
+
+## Known limitations
+
+Every `infra` run on `main` runs `nixos-rebuild switch` on every NixOS server, even when nothing
+changed. The VMs only receive missing files, so they are barely touched. But each run starts on
+a fresh runner, which downloads the whole system (about 1–2 GB) from `cache.nixos.org` again.
+Two small fixes, if this gets slow:
+
+1. Skip unchanged servers: compare
+   `nix eval --raw .#nixosConfigurations.<name>.config.system.build.toplevel.outPath`
+   (no build needed) with `readlink /run/current-system` on the VM.
+2. Build on the VM instead of the runner: add `--build-host root@<ip>` to `nixos-rebuild`.
+   Each VM then downloads only the packages it is missing.
