@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Runs tofu in one server directory: ./scripts/tofu.sh servers/<name> plan
-# Encryption is configured here rather than in each server's .tf, so servers stay a single module call.
+# Runs tofu in one server or template directory: ./scripts/tofu.sh servers/<name> plan
+# Encryption and the state backend are configured here rather than in each directory's .tf,
+# so servers stay a single module call.
 set -euo pipefail
 : "${TOFU_STATE_PASSPHRASE:?must be set}"
+: "${STATE_REPO:?must be set, e.g. git@github.com:<org>/infra-state.git}"
 
 dir=$1
 shift
@@ -25,5 +27,18 @@ plan {
   enforced = true
 }"
 
-tofu -chdir="$dir" init -input=false >/dev/null
-tofu -chdir="$dir" "$@"
+# State lives in $STATE_REPO as servers/<name>.json or templates/<name>.json. terraform-backend-git
+# serves it to tofu as an HTTP backend and locks it with a branch in that repo.
+state="$(basename "$(dirname "$dir")")/$(basename "$dir").json"
+tf() {
+  terraform-backend-git git --dir "$dir" --repository "$STATE_REPO" --ref main --state "$state" \
+    terraform --tf tofu "$@"
+}
+
+# MIGRATE=1 moves a local terraform.tfstate (from before the state repo) into it, once.
+if [[ ${MIGRATE:-} == 1 ]]; then
+  tf init -input=false -migrate-state -force-copy >/dev/null
+else
+  tf init -input=false -reconfigure >/dev/null
+fi
+tf "$@"

@@ -9,19 +9,20 @@ servers/ips.json                   IP of every server VM, in one place
 servers/<name>/main.tf             VM: template, cores, memory, disk
 servers/<name>/configuration.nix   NixOS only: system config, lists the Compose projects
 servers/<name>/compose/<project>/  NixOS only: one Compose project (compose.yml, .env, ...)
-servers/<name>/terraform.tfstate   encrypted state, committed by CI
 templates/<name>/template.json     template VM ID and the hardware it needs
 templates/<nixos*>/base.nix        NixOS template config, imported by its servers
 templates/<nixos*>/main.tf         uploads the image and creates the template (nixos-template workflow)
 modules/ri-site/main.tf            Proxmox host settings (node, storage, network)
 ```
 
-The directory name is the VM name. Each server has its own state.
+The directory name is the VM name. Each server has its own state, stored encrypted in a separate
+state repo (`servers/<name>.json`) through [terraform-backend-git](https://github.com/plumber-cd/terraform-backend-git),
+which also locks it while a run uses it. `scripts/tofu.sh` sets this up.
 
 ## Add a server
 
 1. Copy `servers/whoami/` to `servers/<name>/`. In `main.tf`, set `template` (a directory in
-   `templates/`), `cores`, `memory` and `disk`. Do not copy `terraform.tfstate`.
+   `templates/`), `cores`, `memory` and `disk`.
 2. Add `"<name>": "<ip>"` to `servers/ips.json`. The plan fails if an IP is used twice.
 3. NixOS: put each app in `compose/<project>/compose.yml` and list it in `configuration.nix`
    as `ri.compose.<project> = ./compose/<project>;`. A server can run several unrelated
@@ -45,12 +46,15 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
    `Datastore.AllocateTemplate` on the `local` storage to upload template images.
 5. In NetBird, make a reusable, ephemeral setup key for CI. Make the Proxmox network
    reachable through a network route.
-6. Add these to GitHub (org level, so app repos can use `deploy-app.yml` with `secrets: inherit`):
-   - secrets: `TOFU_STATE_PASSPHRASE` (16+ chars), `PROXMOX_VE_API_TOKEN`, `NETBIRD_SETUP_KEY`, `DEPLOY_SSH_KEY`
+6. Create a private state repo (e.g. `infra-state`) with a `main` branch and one commit.
+   Generate an SSH key and add it to that repo as a deploy key with write access.
+7. Add these to GitHub (org level, so app repos can use `deploy-app.yml` with `secrets: inherit`):
+   - secrets: `TOFU_STATE_PASSPHRASE` (16+ chars), `PROXMOX_VE_API_TOKEN`, `NETBIRD_SETUP_KEY`,
+     `DEPLOY_SSH_KEY`, `STATE_REPO_SSH_KEY` (the state repo's deploy key)
    - variables: `PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_INSECURE` (`true` for a self-signed cert),
+     `STATE_REPO` (e.g. `git@github.com:<org>/infra-state.git`),
      `NETBIRD_MANAGEMENT_URL` (only if you self-host NetBird)
-7. Let other repos use this repo's workflows: Settings → Actions → General → Access.
-8. Let `github-actions` push to `main` (CI commits the encrypted state files).
+8. Let other repos use this repo's workflows: Settings → Actions → General → Access.
 9. Run the `nixos-template` workflow (Actions tab). It builds the image, uploads it and creates
    the template. Run it again to update the template; existing servers are not affected.
 10. Windows: make the template by hand, see `templates/windows/README.md`.
@@ -60,13 +64,18 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
 ## Remove a server
 
 Delete `servers/<name>/` and its line in `servers/ips.json`, then merge.
-CI destroys the VM, using the server as it was in the previous commit.
+CI destroys the VM, using the server as it was in the previous commit. Its (now empty) state
+stays in the state repo.
 
 ## Run tofu locally
 
-`scripts/tofu.sh servers/<name> plan` (any tofu command works). Export the same env vars
-as CI (`TOFU_STATE_PASSPHRASE`, `PROXMOX_VE_*`) and join NetBird.
-Do not apply locally while CI runs: the state in git has no lock.
+`scripts/tofu.sh servers/<name> plan` (any tofu command works). Install
+[terraform-backend-git](https://github.com/plumber-cd/terraform-backend-git/releases), export the
+same env vars as CI (`TOFU_STATE_PASSPHRASE`, `PROXMOX_VE_*`, `STATE_REPO`) and join NetBird. Git
+access to the state repo uses your `ssh-agent`, or the key in `SSH_PRIVATE_KEY`.
+
+A run that finds the state locked fails at once. If a run crashed and left a lock behind, remove
+the lock branch (`locks/servers/<name>.json`) in the state repo.
 
 ## Known limitations
 

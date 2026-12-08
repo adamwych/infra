@@ -4,19 +4,20 @@ on:
   pull_request:
   workflow_dispatch:
 
-# State lives in git without locking, so only one run may touch it at a time.
+# The state is locked, but queueing runs beats failing them on the lock.
 concurrency:
   group: infra
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   TOFU_STATE_PASSPHRASE: ${{ secrets.TOFU_STATE_PASSPHRASE }}
   PROXMOX_VE_ENDPOINT: ${{ vars.PROXMOX_VE_ENDPOINT }}
   PROXMOX_VE_API_TOKEN: ${{ secrets.PROXMOX_VE_API_TOKEN }}
   PROXMOX_VE_INSECURE: ${{ vars.PROXMOX_VE_INSECURE }}
+  STATE_REPO: ${{ vars.STATE_REPO }}
 
 jobs:
   infra:
@@ -38,6 +39,18 @@ jobs:
         with:
           tofu_wrapper: false
 
+      - name: Set up state backend
+        env:
+          STATE_REPO_SSH_KEY: ${{ secrets.STATE_REPO_SSH_KEY }}
+        run: |
+          curl -fsSL -o terraform-backend-git \
+            https://github.com/plumber-cd/terraform-backend-git/releases/download/v0.1.12/terraform-backend-git-linux-amd64
+          echo "2ee998622d2bc85ed669a1ae67a93e0cd8b9eb8867fc839d6bd6f0f622eb0d80  terraform-backend-git" | sha256sum -c
+          sudo install terraform-backend-git /usr/local/bin/ && rm terraform-backend-git
+          install -m 600 -D /dev/stdin ~/.ssh/state_repo <<< "$STATE_REPO_SSH_KEY"
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          echo "SSH_PRIVATE_KEY=$HOME/.ssh/state_repo" >> "$GITHUB_ENV"
+
       - name: Plan
         if: github.ref != 'refs/heads/main'
         run: scripts/tofu-all.sh plan ${{ github.event.pull_request.base.sha || github.sha }}
@@ -45,17 +58,6 @@ jobs:
       - name: Apply
         if: github.ref == 'refs/heads/main'
         run: scripts/tofu-all.sh apply ${{ github.event.before || github.sha }}
-
-      # Runs even when apply fails half-way, so created VMs are not lost from state.
-      - name: Commit state
-        if: always() && github.ref == 'refs/heads/main'
-        run: |
-          git add servers
-          git diff --cached --quiet && exit 0
-          git config user.name github-actions
-          git config user.email github-actions@users.noreply.github.com
-          git commit -m "Update tofu state"
-          git push
 
       - uses: cachix/install-nix-action@v32
         if: github.ref == 'refs/heads/main'

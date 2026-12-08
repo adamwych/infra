@@ -3,3 +3,5 @@
 *.tfstate.backup
 tfplan
 result
+git_http_backend.auto.tf
+*.tfstate
