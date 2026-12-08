@@ -3,6 +3,6 @@ module "vm" {
   source   = "../../modules/ri-vm"
   template = "nixos"
   cores    = 1
-  memory   = 2048 # MiB
+  memory   = 1024 # MiB
   disk     = 20   # GiB
 }
