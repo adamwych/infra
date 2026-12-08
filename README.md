@@ -5,8 +5,7 @@ server's apps as Docker Compose projects.
 GitHub Actions does all changes. It reaches Proxmox and the VMs through NetBird.
 
 ```
-servers/ips.json                   IP of every server VM, in one place
-servers/<name>/main.tf             VM: template, cores, memory, disk
+servers/<name>/main.tf             VM: template, IP, cores, memory, disk
 servers/<name>/configuration.nix   NixOS only: system config, lists the Compose projects
 servers/<name>/compose/<project>/  NixOS only: one Compose project (compose.yml, .env, ...)
 templates/<name>/template.json     template VM ID and the hardware it needs
@@ -22,13 +21,13 @@ which also locks it while a run uses it. `scripts/tofu.sh` sets this up.
 ## Add a server
 
 1. Copy `servers/whoami/` to `servers/<name>/`. In `main.tf`, set `template` (a directory in
-   `templates/`), `cores`, `memory` and `disk`.
-2. Add `"<name>": "<ip>"` to `servers/ips.json`. The plan fails if an IP is used twice.
-3. NixOS: put each app in `compose/<project>/compose.yml` and list it in `configuration.nix`
+   `templates/`), `ip`, `cores`, `memory` and `disk`. Keep `ip` a plain string: CI reads it
+   from the file. The plan fails if an IP is used twice; `rg 'ip\s*=' servers` lists the IPs in use.
+2. NixOS: put each app in `compose/<project>/compose.yml` and list it in `configuration.nix`
    as `ri.compose.<project> = ./compose/<project>;`. A server can run several unrelated
    projects, which saves resources for small services. The `imports` line must point to the same
    template as `main.tf`. Windows: delete `configuration.nix` and `compose/`.
-4. Open a PR. CI shows the plan. On merge, CI creates the VM and deploys NixOS to it.
+3. Open a PR. CI shows the plan. On merge, CI creates the VM and deploys NixOS to it.
 
 Apply stops if a plan would replace a VM (this wipes its disk), for example after a change of
 `template`. To do it anyway, run the `infra` workflow on `main` with `allow_replace`.
@@ -74,7 +73,7 @@ To deploy a new image from the app repo, push it to the registry, then call `dep
 
 ## Remove a server
 
-Delete `servers/<name>/` and its line in `servers/ips.json`, then merge.
+Delete `servers/<name>/`, then merge.
 CI destroys the VM, using the server as it was at the `last-applied` tag, which CI moves after
 each successful apply. If an apply fails, the next one destroys it. Its (now empty) state stays
 in the state repo.

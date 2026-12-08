@@ -112,7 +112,7 @@ jobs:
           install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "$DEPLOY_SSH_KEY"
           for nix in servers/*/configuration.nix; do
             name=$(basename "$(dirname "$nix")")
-            ip=$(jq -r --arg n "$name" '.[$n]' servers/ips.json)
+            ip=$(sed -nE 's/^\s*ip\s*=\s*"([^"]+)".*/\1/p' "servers/$name/main.tf")
             echo "::group::$name ($ip)"
             nix run nixpkgs#nixos-rebuild -- switch --flake ".#$name" --target-host "root@$ip"
             echo "::endgroup::"

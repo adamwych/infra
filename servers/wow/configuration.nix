@@ -1,4 +1,4 @@
-# Example server. Copy this directory to servers/<name>/ and add the name to servers/ips.json.
+# Example server. Copy this directory to servers/<name>/.
 {
   # Must match `template` in main.tf.
   imports = [ ../../templates/nixos/base.nix ];

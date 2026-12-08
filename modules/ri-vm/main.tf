@@ -17,6 +17,12 @@ variable "template" {
   }
 }
 
+# Written as a plain string literal in each server's main.tf: scripts/tofu-all.sh and CI read it
+# from there, to check IPs are unique and to reach the VM.
+variable "ip" {
+  type = string
+}
+
 variable "cores" {
   type = number
 }
@@ -37,8 +43,6 @@ locals {
   # Hardware settings must match the template: the provider does not inherit them on later
   # plans and would "fix" the VM back to its own defaults.
   tpl = jsondecode(file("${path.module}/../../templates/${var.template}/template.json"))
-  ips = jsondecode(file("${path.root}/../ips.json"))
-  ip  = lookup(local.ips, local.name, null)
 }
 
 module "site" {
@@ -103,7 +107,7 @@ resource "proxmox_virtual_environment_vm" "this" {
     datastore_id = module.site.datastore
     ip_config {
       ipv4 {
-        address = local.ip == null ? null : "${local.ip}/${module.site.prefix}"
+        address = "${var.ip}/${module.site.prefix}"
         gateway = module.site.gateway
       }
     }
@@ -113,10 +117,6 @@ resource "proxmox_virtual_environment_vm" "this" {
   }
 
   lifecycle {
-    precondition {
-      condition     = local.ip != null
-      error_message = "Add \"${local.name}\" to servers/ips.json."
-    }
     # CI deploys NixOS to every server that has a configuration.nix.
     precondition {
       condition     = fileexists("${path.root}/configuration.nix") == strcontains(var.template, "nixos")
@@ -126,10 +126,6 @@ resource "proxmox_virtual_environment_vm" "this" {
     precondition {
       condition     = !strcontains(var.template, "nixos") || strcontains(try(file("${path.root}/configuration.nix"), ""), "templates/${var.template}/base.nix")
       error_message = "configuration.nix must import ../../templates/${var.template}/base.nix."
-    }
-    precondition {
-      condition     = length(distinct(values(local.ips))) == length(local.ips)
-      error_message = "servers/ips.json has the same IP more than once."
     }
   }
 }
