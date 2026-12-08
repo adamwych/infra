@@ -1,0 +1,40 @@
+# For NixOS servers. Called from app repos after they push a new image:
+#
+#   jobs:
+#     deploy:
+#       needs: build
+#       uses: <org>/<this-repo>/.github/workflows/deploy-app.yml@main
+#       with:
+#         host: 10.0.10.21
+#       secrets: inherit
+name: deploy-app
+
+on:
+  workflow_call:
+    inputs:
+      host:
+        description: IP of the server VM.
+        type: string
+        required: true
+      container:
+        description: Name of the container in servers/<name>/configuration.nix.
+        type: string
+        default: app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Join NetBird
+        run: |
+          curl -fsSL https://pkgs.netbird.io/install.sh | sh
+          sudo netbird up --setup-key "${{ secrets.NETBIRD_SETUP_KEY }}" --hostname "gh-$GITHUB_RUN_ID" \
+            ${{ vars.NETBIRD_MANAGEMENT_URL && format('--management-url {0}', vars.NETBIRD_MANAGEMENT_URL) }}
+          netbird status
+
+      # The container uses pull = "always", so a restart fetches the newly pushed image.
+      - name: Restart container
+        run: |
+          install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "${{ secrets.DEPLOY_SSH_KEY }}"
+          ssh -o StrictHostKeyChecking=accept-new "root@${{ inputs.host }}" \
+            systemctl restart "docker-${{ inputs.container }}.service"
