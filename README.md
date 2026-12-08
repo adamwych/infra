@@ -1,18 +1,19 @@
 # Proxmox infra
 
 OpenTofu creates NixOS or Windows Server VMs on Proxmox. On NixOS VMs, NixOS runs each
-server's apps as Docker containers.
+server's apps as Docker Compose projects.
 GitHub Actions does all changes. It reaches Proxmox and the VMs through NetBird.
 
 ```
-servers/ips.json                  IP of every server VM, in one place
-servers/<name>/main.tf            VM: template, cores, memory, disk
-servers/<name>/configuration.nix  NixOS only: what runs on the VM (containers, firewall)
-servers/<name>/terraform.tfstate  encrypted state, committed by CI
-templates/<name>/template.json    template VM ID and the hardware it needs
-templates/<nixos*>/base.nix       NixOS template config, imported by its servers
-templates/<nixos*>/main.tf        uploads the image and creates the template (nixos-template workflow)
-modules/ri-site/main.tf           Proxmox host settings (node, storage, network)
+servers/ips.json                   IP of every server VM, in one place
+servers/<name>/main.tf             VM: template, cores, memory, disk
+servers/<name>/configuration.nix   NixOS only: system config, lists the Compose projects
+servers/<name>/compose/<project>/  NixOS only: one Compose project (compose.yml, .env, ...)
+servers/<name>/terraform.tfstate   encrypted state, committed by CI
+templates/<name>/template.json     template VM ID and the hardware it needs
+templates/<nixos*>/base.nix        NixOS template config, imported by its servers
+templates/<nixos*>/main.tf         uploads the image and creates the template (nixos-template workflow)
+modules/ri-site/main.tf            Proxmox host settings (node, storage, network)
 ```
 
 The directory name is the VM name. Each server has its own state.
@@ -22,12 +23,17 @@ The directory name is the VM name. Each server has its own state.
 1. Copy `servers/whoami/` to `servers/<name>/`. In `main.tf`, set `template` (a directory in
    `templates/`), `cores`, `memory` and `disk`. Do not copy `terraform.tfstate`.
 2. Add `"<name>": "<ip>"` to `servers/ips.json`. The plan fails if an IP is used twice.
-3. NixOS: edit `configuration.nix`. Its `imports` must point to the same template as `main.tf`.
-   Windows: delete it.
+3. NixOS: put each app in `compose/<project>/compose.yml` and list it in `configuration.nix`
+   as `ri.compose.<project> = ./compose/<project>;`. A server can run several unrelated
+   projects, which saves resources for small services. The `imports` line must point to the same
+   template as `main.tf`. Windows: delete `configuration.nix` and `compose/`.
 4. Open a PR. CI shows the plan. On merge, CI creates the VM and deploys NixOS to it.
 
+Each project runs as the systemd service `compose-<project>`. When its files change, the deploy
+reloads it, and Compose recreates only the containers that changed.
+
 To deploy a new image from the app repo, push it to the registry, then call `deploy-app.yml`
-(see the comment at the top of that file). It restarts the container, which pulls the image again.
+(see the comment at the top of that file). It reloads the project, which pulls the images again.
 
 ## One-time setup
 

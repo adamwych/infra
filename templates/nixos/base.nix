@@ -3,11 +3,13 @@
 {
   # Hosts import the image module too, so their disk, bootloader and cloud-init setup match the template.
   # Cloud-init (fed by OpenTofu) sets the hostname and network on each boot.
-  imports = [ "${modulesPath}/virtualisation/proxmox-image.nix" ];
+  imports = [
+    "${modulesPath}/virtualisation/proxmox-image.nix"
+    ./compose.nix
+  ];
 
   virtualisation.docker.enable = true;
   virtualisation.docker.autoPrune.enable = true;
-  virtualisation.oci-containers.backend = "docker";
 
   services.openssh.settings = {
     PasswordAuthentication = false;

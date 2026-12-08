@@ -6,6 +6,7 @@
 #       uses: <org>/<this-repo>/.github/workflows/deploy-app.yml@main
 #       with:
 #         host: 10.0.10.21
+#         project: whoami
 #       secrets: inherit
 name: deploy-app
 
@@ -16,10 +17,10 @@ on:
         description: IP of the server VM.
         type: string
         required: true
-      container:
-        description: Name of the container in servers/<name>/configuration.nix.
+      project:
+        description: Compose project, as in ri.compose.<project> in servers/<name>/configuration.nix.
         type: string
-        default: app
+        required: true
 
 jobs:
   deploy:
@@ -32,9 +33,11 @@ jobs:
             ${{ vars.NETBIRD_MANAGEMENT_URL && format('--management-url {0}', vars.NETBIRD_MANAGEMENT_URL) }}
           netbird status
 
-      # The container uses pull = "always", so a restart fetches the newly pushed image.
-      - name: Restart container
+      # Reloading pulls images pushed under the same tag and recreates only the changed containers.
+      - name: Reload project
+        env:
+          HOST: ${{ inputs.host }}
+          PROJECT: ${{ inputs.project }}
         run: |
           install -m 600 -D /dev/stdin ~/.ssh/id_ed25519 <<< "${{ secrets.DEPLOY_SSH_KEY }}"
-          ssh -o StrictHostKeyChecking=accept-new "root@${{ inputs.host }}" \
-            systemctl restart "docker-${{ inputs.container }}.service"
+          ssh -o StrictHostKeyChecking=accept-new "root@$HOST" systemctl reload "compose-$PROJECT.service"
